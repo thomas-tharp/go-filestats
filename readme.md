@@ -8,45 +8,71 @@ A Go program for calculating basic statistics from multiline unicode text files.
 
 ## Getting Started
 
-*A docker compse file will be available soon*
+The application can be run via the docker-compose file, i.e. `docker-compose up`
+. By default, this calculates statistics, with parallelism degree set to 4, on the two included data files, hc_emails.txt and disaster_tweets.txt, using the keywords in keywords.txt, and outputs to stdout.
+
+You can override any of those options by changing the parameters passed to CMD in the Dockerfile, or by adding a "command" to the app service in the docker-compose file.
+
+You can also build the solution locally (after installing Go) by running `go build` in the filestats-app directory, and then run the resulting `filestats-app.exe` as described below.
+
+```
+Usage: filestats-app.exe [OPTION]... [FILE]...
+Calculates and outputs character and line statistics for the given FILEs
+  -a    If supplied, an approximation will be made of the number of duplicate lines, rather than an exact count. This will dramatically lower the memory required.
+  -k string
+        A file containing keywords, with one keyword per line. If not provided, keyword statistics will not be calculated.
+  -o string
+        The output file. If not provided, output will be sent to stdout.
+  -p int
+        The degree of parallel processing that will be performed. (default 1)
+```
 
 ## Running the tests
 
-Functionality tests can be run with `go test` and performance tests can be run with `go test -bench=.`. See https://golang.org/cmd/go/#hdr-Test_packages for more details.
+Functionality tests can be run with `go test` and performance tests can be run with `go test -bench=.`, both from the project root directory. See https://golang.org/cmd/go/#hdr-Test_packages for more details.
 
-## Performance and future work
+## Performance Characteristics
 
-Current implementation process input files sequentially, in a single thread. The largest cpu bottlneck is currently the tokenization of each line (due to the allocation of a slice for each token).
-For example, testing on a mobile i5-5300, running the tests with:
+Currently, input files are processed sequentially, and the lines of each input file are handed off to N goroutines, where N is the parallelism specified with the '-p' flag. The use of goroutines makes processing smaller files slightly slower (~2%) due to additioanl overhead and allocations. However, files in the >100MB are processed much faster.
 
-```go test -bench=. -benchtime=60s -cpuprofile=cpu.prof -memprofile=mem.prof```
+File processing is done using buffered reads, so the app can process input files larger than the amount of memory available to it. Memory consumption is highly dependent on the '-a' flag  though: if not specified, then an exact count of duplicate lines will require that all unique lines found be kept in memory while the app is running. This obviously creates a memory footprint on the order of the size of the input data for inputs with few duplicate lines. An exact counting of duplicates is only feasible even with very large input if there are many duplicate lines (since only the unique lines are stored in memory.) If the '-a' flag is set, a HyperLogLog is used to estimate the number of unique lines. While this requires a (small) static amount of memory, it can result in a high error percentage for files with very few duplicates, since the accuracy of the HyperLogLog algorithm (and its variants) is expressed as a percentage of the number of unique items. A few duplicates among a large number of total items cannot be accurately estimated with HyperLogLog.
 
-Examining the cpu profile shows that almost a quarter of the CPU time is taken by the `strings.Fields` calls (which are responsible for tokenizing the lines):
+
+The largest cpu bottlnecks at this point are the tokenization of each line (represented by `filestats.fields` in the list below), and the overall number of map reads and writes.
+For example, testing on a mobile i5-5300, running the benchmark tests with 
+```go test -run=XXX -bench=. -benchtime=10s -cpuprofile=cpu.prof```
+gives the following:
+
 ```
 $ go tool pprof filestats.test.exe cpu.prof
 File: filestats.test.exe
 Type: cpu
-Time: Aug 27, 2018 at 12:31pm (AKDT)
-Duration: 1.07mins, Total samples = 1.23mins (115.07%)
+Duration: 33.59s, Total samples = 1.62mins (289.98%)
 Entering interactive mode (type "help" for commands, "o" for options)
 (pprof) top
-Showing nodes accounting for 54.36s, 73.92% of 73.54s total
-Dropped 144 nodes (cum <= 0.37s)
-Showing top 10 nodes out of 72
+Showing nodes accounting for 58.59s, 60.15% of 97.40s total
+Dropped 284 nodes (cum <= 0.49s)
+Showing top 10 nodes out of 99
       flat  flat%   sum%        cum   cum%
-    11.64s 15.83% 15.83%     17.89s 24.33%  strings.Fields
-     8.95s 12.17% 28.00%     12.88s 17.51%  runtime.mapaccess2_faststr
-     6.50s  8.84% 36.84%      6.50s  8.84%  runtime.aeshashbody
-     5.51s  7.49% 44.33%      9.46s 12.86%  runtime.mallocgc
-     4.29s  5.83% 50.16%      4.29s  5.83%  runtime.heapBitsForObject
-     4.28s  5.82% 55.98%      9.88s 13.43%  runtime.mapassign_faststr
-     4.16s  5.66% 61.64%      4.19s  5.70%  runtime.cgocall
-     3.73s  5.07% 66.71%      9.79s 13.31%  runtime.scanobject
-     3.05s  4.15% 70.86%      3.05s  4.15%  runtime.heapBitsSetType
-     2.25s  3.06% 73.92%      2.25s  3.06%  runtime.greyobject
+    13.47s 13.83% 13.83%     14.96s 15.36%  github.com/odin243/filestats.fields
+    10.51s 10.79% 24.62%     10.56s 10.84%  runtime.osyield
+     8.06s  8.28% 32.90%     12.27s 12.60%  runtime.mapaccess2_faststr
+     7.01s  7.20% 40.09%      7.01s  7.20%  runtime.aeshashbody
+     5.23s  5.37% 45.46%      5.28s  5.42%  runtime.cgocall
+     4.51s  4.63% 50.09%      4.52s  4.64%  runtime.stdcall2
+     2.66s  2.73% 52.82%      2.66s  2.73%  runtime.memmove
+     2.61s  2.68% 55.50%      8.86s  9.10%  runtime.mapassign_faststr
+     2.37s  2.43% 57.94%     10.36s 10.64%  runtime.lock
+     2.16s  2.22% 60.15%     15.20s 15.61%  github.com/odin243/filestats.findKeywords
 ```
+The map reads mainly come from doing keyword lookups on each line, while the map writes come form aggregating keyword counts, as well as from aggregating totals from each goroutine.
+
+Median and standard deviation calculations have not proven to be bottleneck so far, but for very large inputs, the current implementation could prove challening. In order to calculate exact medians, for each line two integers are being stored (number of characters and number of tokens), for a total of 8 bytes. This represents roughly 10MB of storage for every one million lines processed. This could be improved, by storing these counts in narrower fields, and using an overflow buffer if lines are encountered whose lenghts don't fit into the smaller field. However, at some point, the size of this storage may be an issue if enough lines are processed. In that case, an approximation would need to be made using some sort of binning, or another online algorithm.
+
+Note also that this implementation assumes that the keyword file is known to be significantly smaller than the input data. If that were not the case, then initial loading of the keywords themselves into a map may be problematic. If the keyword file was too large to fit into memory, for example, it may be necessary to create an intermediate lookup table, perhaps via a perfect hash algorithm, and use that to map to the actual keyword dictionary stored on disk. Seeing as how this would add disk IO into the current hotpath of the application, it would certainly have a severe negative impact on the running time of the application.
+
 ## Test Files and Data Attribution
-The tests included process two input files, described below
+The tests included process two input files, described below.
 * hc_emails.txt
     * 382,921 lines, 25,601,385 characters
     * [Hilary Clinton Emails](https://www.kaggle.com/kaggle/hillary-clinton-emails/home)
@@ -56,3 +82,6 @@ The tests included process two input files, described below
     * [Disasters on social media](https://www.figure-eight.com/data-for-everyone/)
     * Released under [Creative Commons Attribution 4.0 International License](http://creativecommons.org/licenses/by/4.0/)
     * The "text" column was extracted from the original CSV file
+
+## License
+https://opensource.org/licenses/MIT

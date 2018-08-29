@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/axiomhq/hyperloglog"
 	"github.com/google/go-cmp/cmp"
 )
 
@@ -41,21 +42,31 @@ func TestParseKeywords(t *testing.T) {
 
 var tokenTests = []struct {
 	in  string
-	out int
+	out []string
 }{
-	{"", 0},
-	{" ", 0},
-	{"\t", 0},
-	{"hello", 1},
-	{"hello there", 2},
-	{" hello there ", 2},
-	{"this is a really long sentence.and this is another one", 10},
+	{"", []string{}},
+	{" ", []string{}},
+	{"\t", []string{}},
+	{"hello", []string{"hello"}},
+	{"hello there", []string{"hello", "there"}},
+	{" hello there ", []string{"hello", "there"}},
+	{"this is a really long sentence.and this is another one", []string{"this", "is", "a", "really", "long", "sentence.and", "this", "is", "another", "one"}},
 }
 
 func TestCountTokens(t *testing.T) {
 	for _, test := range tokenTests {
 		t.Run(test.in, func(t *testing.T) {
-			if got := getTokens(test.in); len(got) != test.out {
+			if got := countTokens(test.in); got != len(test.out) {
+				t.Errorf("got %v, want %v", got, len(test.out))
+			}
+		})
+	}
+}
+
+func TestGetTokens(t *testing.T) {
+	for _, test := range tokenTests {
+		t.Run(test.in, func(t *testing.T) {
+			if got := getTokens(test.in); !cmp.Equal(got, test.out) {
 				t.Errorf("got %v, want %v", got, test.out)
 			}
 		})
@@ -82,6 +93,61 @@ func TestFindKeywords(t *testing.T) {
 	}
 }
 
+//approxEqual returns true if two HyperLogLog estimates are within the margin of error (1%) of each other
+func approxEqual(a, b float64) bool {
+	var pct float64
+	if a > b {
+		pct = (a - b) / b
+	} else {
+		pct = (b - a) / b
+	}
+	return pct < 0.01
+}
+
+func (a rawStats) Equal(b rawStats) bool {
+	if a.approx != b.approx {
+		return false
+	}
+	if a.approx {
+		if a.approxUnique != nil && b.approxUnique != nil {
+			if !approxEqual(float64(a.approxUnique.Estimate()), float64(b.approxUnique.Estimate())) {
+				return false
+			}
+		} else if a.approxUnique != nil || b.approxUnique != nil {
+			return false
+		}
+	} else if !cmp.Equal(a.uniqueLines, b.uniqueLines) {
+		return false
+	}
+	if a.numLines != b.numLines ||
+		!cmp.Equal(a.lineRuneLengths, b.lineRuneLengths, floatCmp) ||
+		!cmp.Equal(a.lineTokenLengths, b.lineTokenLengths, floatCmp) ||
+		!cmp.Equal(a.foundKeywords, b.foundKeywords) {
+		return false
+	}
+	return true
+}
+
+var emptyRawStats = rawStats{
+	false,
+	0,
+	map[string]bool{},
+	nil,
+	[]float64{},
+	[]float64{},
+	map[string]int{},
+}
+
+var emptyApproxRawStats = rawStats{
+	true,
+	0,
+	nil,
+	hyperloglog.New(),
+	[]float64{},
+	[]float64{},
+	map[string]int{},
+}
+
 var testInputRawStats = rawStats{
 	numLines: 5,
 	uniqueLines: map[string]bool{
@@ -99,49 +165,130 @@ var testInputRawStats = rawStats{
 	},
 }
 
-var inputTests = []struct {
-	in  string
-	out rawStats
+func insertMany(xs []string) *hyperloglog.Sketch {
+	s := hyperloglog.New()
+	for _, x := range xs {
+		s.Insert([]byte(x))
+	}
+	return s
+}
+
+var testInputSketch = insertMany([]string{"This is a line", "", "This is a line with key words", "This is a line", "This is an important line"})
+
+var approxRawStats = rawStats{
+	approx:           true,
+	numLines:         5,
+	approxUnique:     testInputSketch,
+	lineRuneLengths:  []float64{14, 0, 29, 14, 25},
+	lineTokenLengths: []float64{4, 0, 7, 4, 5},
+	foundKeywords: map[string]int{
+		"key":       1,
+		"words":     1,
+		"important": 1,
+	},
+}
+
+var rawStatsEqTests = []struct {
+	name string
+	a, b rawStats
+	eq   bool
 }{
-	{"notarealfile", rawStats{}},
-	{"test_input.txt", testInputRawStats},
+	{"zero=zero", rawStats{}, rawStats{}, true},
+	{"empty!=zero", emptyRawStats, rawStats{}, false},
+	{"emptyApprox!=zero", emptyApproxRawStats, rawStats{}, false},
+	{"exact=exact", testInputRawStats, testInputRawStats, true},
+	{"approx=approx", approxRawStats, approxRawStats, true},
+	{"approx!=exact", approxRawStats, testInputRawStats, false},
+}
+
+func TestRawStatsEqual(t *testing.T) {
+	for _, test := range rawStatsEqTests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := cmp.Equal(test.a, test.b); got != test.eq {
+				t.Errorf("got %v, want %v", got, test.eq)
+			}
+		})
+	}
+}
+
+type inputFile struct {
+	file     string
+	keywords map[string]bool
+	approx   bool
+}
+
+var inputTests = []struct {
+	name string
+	in   inputFile
+	out  rawStats
+}{
+	{"bad file", inputFile{"notarealfile", nil, false}, rawStats{}},
+	{"exact", inputFile{"test_input.txt", parsedKeywords, false}, testInputRawStats},
+	{"approx", inputFile{"test_input.txt", parsedKeywords, true}, approxRawStats},
 }
 
 func TestProcessInput(t *testing.T) {
 	for _, test := range inputTests {
-		t.Run(test.in, func(t *testing.T) {
-			got := processInput(test.in, parsedKeywords, rawStats{})
-			if !reflect.DeepEqual(got, test.out) {
+		t.Run(test.name, func(t *testing.T) {
+			got := processInput(test.in.file, parsedKeywords, rawStats{approx: test.in.approx})
+			if !cmp.Equal(got, test.out, cmp.AllowUnexported(rawStats{})) {
 				t.Errorf("got %v, want %v", got, test.out)
 			}
 		})
 	}
 }
 
-func BenchmarkProcessInput(b *testing.B) {
+func BenchmarkProcessInputExact(b *testing.B) {
+	b.ReportAllocs()
 	for n := 0; n < b.N; n++ {
 		processInput("disaster_tweets.txt", parsedKeywords, rawStats{})
 		processInput("hc_emails.txt", parsedKeywords, rawStats{})
 	}
 }
 
+func BenchmarkProcessInputApprox(b *testing.B) {
+	b.ReportAllocs()
+	for n := 0; n < b.N; n++ {
+		processInput("disaster_tweets.txt", parsedKeywords, rawStats{approx: true})
+		processInput("hc_emails.txt", parsedKeywords, rawStats{approx: true})
+	}
+}
+
+var testInputStats = Stats{
+	DupLines:  1,
+	MedRunes:  14,
+	StdRunes:  11.3269589917153,
+	MedTokens: 4,
+	StdTokens: 2.54950975679639,
+	Keywords: []KeywordCount{
+		{"important", 1},
+		{"key", 1},
+		{"words", 1},
+	},
+}
+
+var appproxStats = Stats{
+	approx:    true,
+	DupLines:  1,
+	MedRunes:  14,
+	StdRunes:  11.3269589917153,
+	MedTokens: 4,
+	StdTokens: 2.54950975679639,
+	Keywords: []KeywordCount{
+		{"important", 1},
+		{"key", 1},
+		{"words", 1},
+	},
+}
+
 var calcStatsTests = []struct {
-	in  rawStats
-	out Stats
+	name string
+	in   rawStats
+	out  Stats
 }{
-	{rawStats{}, Stats{}},
-	{testInputRawStats, Stats{
-		DupLines:  1,
-		MedRunes:  14,
-		StdRunes:  11.3269589917153,
-		MedTokens: 4,
-		StdTokens: 2.54950975679639,
-		Keywords: []KeywordCount{
-			{"important", 1},
-			{"key", 1},
-			{"words", 1},
-		},
-	}},
+	{"empty", rawStats{}, Stats{}},
+	{"exact", testInputRawStats, testInputStats},
+	{"approx", approxRawStats, appproxStats},
 }
 
 var epsilon = math.Nextafter(1, 2) - 1
@@ -150,13 +297,101 @@ var floatCmp = cmp.Comparer(func(x, y float64) bool {
 	return math.Abs(y-x) < math.Max(0.000001*math.Max(math.Abs(x), math.Abs(y)), epsilon*8)
 })
 
-var unexported = cmp.AllowUnexported(Stats{}, KeywordCount{})
+//var unexported = cmp.AllowUnexported(Stats{}, KeywordCount{})
 
 func TestCalcStats(t *testing.T) {
 	for _, test := range calcStatsTests {
-		got := calcStats(test.in)
-		if !cmp.Equal(got, test.out, floatCmp, unexported) {
-			t.Errorf("got %v, want %v", got, test.out)
+		t.Run(test.name, func(t *testing.T) {
+			got := calcStats(test.in)
+			if !cmp.Equal(got, test.out, floatCmp) {
+				t.Errorf("got %v, want %v", got, test.out)
+			}
+		})
+	}
+}
+
+func (a Stats) Equal(b Stats) bool {
+	if a.approx != b.approx {
+		return false
+	}
+	if !a.approx {
+		if a.DupLines != b.DupLines {
+			return false
 		}
+	} else if !approxEqual(float64(a.DupLines), float64(b.DupLines)) {
+		return false
+	}
+	return cmp.Equal(a.Keywords, b.Keywords) &&
+		cmp.Equal(a.MedRunes, b.MedRunes, floatCmp) &&
+		cmp.Equal(a.MedTokens, b.MedTokens, floatCmp) &&
+		cmp.Equal(a.StdRunes, b.StdRunes, floatCmp) &&
+		cmp.Equal(a.StdTokens, b.StdTokens, floatCmp)
+}
+
+var largeStats = Stats{
+	DupLines:  202006,
+	MedRunes:  46,
+	StdRunes:  71.56008742018706,
+	MedTokens: 7,
+	StdTokens: 7.7435130327033335,
+	Keywords: []KeywordCount{
+		{"are", 12027},
+		{"don't", 1442},
+		{"even", 1816},
+		{"important", 863},
+		{"key", 743},
+		{"know", 2905},
+		{"really", 678},
+		{"words", 270},
+		{"you", 12835},
+	},
+}
+
+var largeApproxStats = Stats{
+	approx:    true,
+	DupLines:  202006,
+	MedRunes:  46,
+	StdRunes:  71.56008742018706,
+	MedTokens: 7,
+	StdTokens: 7.7435130327033335,
+	Keywords: []KeywordCount{
+		{"are", 12027},
+		{"don't", 1442},
+		{"even", 1816},
+		{"important", 863},
+		{"key", 743},
+		{"know", 2905},
+		{"really", 678},
+		{"words", 270},
+		{"you", 12835},
+	},
+}
+
+type inputFiles struct {
+	files       []string
+	keywordFile string
+	approx      bool
+}
+
+var processFilesTests = []struct {
+	name string
+	in   inputFiles
+	out  Stats
+}{
+	{"bad file", inputFiles{[]string{"notarealfile"}, "", false}, Stats{}},
+	{"exact", inputFiles{[]string{"test_input.txt"}, "keywords.txt", false}, testInputStats},
+	{"approx", inputFiles{[]string{"test_input.txt"}, "keywords.txt", true}, appproxStats},
+	{"exact large", inputFiles{[]string{"hc_emails.txt"}, "keywords.txt", false}, largeStats},
+	{"approx large", inputFiles{[]string{"hc_emails.txt"}, "keywords.txt", true}, largeApproxStats},
+}
+
+func TestProcessInputFiles(t *testing.T) {
+	for _, test := range processFilesTests {
+		t.Run(test.name, func(t *testing.T) {
+			got := ProcessInputFiles(test.in.files, test.in.keywordFile, test.in.approx)
+			if !cmp.Equal(got, test.out, floatCmp) {
+				t.Errorf("got %v, want %v", got, test.out)
+			}
+		})
 	}
 }

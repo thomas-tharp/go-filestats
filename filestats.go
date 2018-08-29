@@ -8,9 +8,13 @@ import (
 	"log"
 	"math"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
+	"unicode"
 
+	"github.com/axiomhq/hyperloglog"
+	"github.com/dustin/go-humanize"
 	"github.com/gonum/stat"
 )
 
@@ -38,9 +42,11 @@ read (first) input file
 		save number of tokens
 		check for any Keywords
 */
-func ProcessInputFiles(filePaths []string, keywordPath string) Stats {
+
+//ProcessInputFiles calculates statistics for the given files
+func ProcessInputFiles(filePaths []string, keywordPath string, approx bool) Stats {
 	Keywords := parseKeywords(keywordPath)
-	out := rawStats{}
+	out := rawStats{approx: approx}
 	for _, path := range filePaths {
 		out = processInput(path, Keywords, out)
 	}
@@ -70,8 +76,10 @@ func parseKeywords(filepath string) map[string]bool {
 }
 
 type rawStats struct {
+	approx                            bool
 	numLines                          int
 	uniqueLines                       map[string]bool
+	approxUnique                      *hyperloglog.Sketch
 	lineRuneLengths, lineTokenLengths []float64
 	foundKeywords                     map[string]int
 }
@@ -85,11 +93,20 @@ func processInput(filepath string, Keywords map[string]bool, out rawStats) rawSt
 	defer f.Close()
 
 	if out.numLines == 0 {
-		out.uniqueLines = make(map[string]bool)
-		out.foundKeywords = make(map[string]int)
+		if out.approx {
+			out.approxUnique = hyperloglog.New()
+			out.foundKeywords = make(map[string]int)
+		} else {
+			out.uniqueLines = make(map[string]bool)
+			out.foundKeywords = make(map[string]int)
+		}
 	}
 
 	reader := bufio.NewReader(f)
+
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	baseMem, maxMem := m.HeapInuse, uint64(0)
 
 	for i := 0; true; i++ {
 		line, err := reader.ReadString('\n')
@@ -99,8 +116,15 @@ func processInput(filepath string, Keywords map[string]bool, out rawStats) rawSt
 		}
 
 		out.numLines++
-		out.uniqueLines[line] = true
+
+		if out.approx {
+			out.approxUnique.Insert([]byte(line))
+		} else {
+			out.uniqueLines[line] = true
+		}
+
 		tokens := getTokens(line)
+
 		out.lineRuneLengths = append(out.lineRuneLengths, float64(len(line)))
 		out.lineTokenLengths = append(out.lineTokenLengths, float64(len(tokens)))
 
@@ -108,6 +132,12 @@ func processInput(filepath string, Keywords map[string]bool, out rawStats) rawSt
 			x, _ := out.foundKeywords[foundKeyword]
 			out.foundKeywords[foundKeyword] = x + 1
 		}
+
+		if m.HeapInuse-baseMem > maxMem {
+			maxMem = m.HeapInuse - baseMem
+		}
+
+		runtime.ReadMemStats(&m)
 
 		if err == io.EOF {
 			break
@@ -117,20 +147,25 @@ func processInput(filepath string, Keywords map[string]bool, out rawStats) rawSt
 			log.Printf("error reading %v, line %v: %v", filepath, i, err)
 		}
 	}
+	log.Printf("filestats: %v, %v (base, max) used", humanize.Bytes(baseMem), humanize.Bytes(baseMem+maxMem))
 	return out
 }
 
+func countTokens(s string) int {
+	n := 0
+	wasSpace := true
+	for _, r := range s {
+		isSpace := unicode.IsSpace(r)
+		if wasSpace && !isSpace {
+			n++
+		}
+		wasSpace = isSpace
+	}
+	return n
+}
+
 func getTokens(s string) []string {
-	// n := 0
-	// wasSpace := true
-	// for _, r := range s {
-	// 	isSpace := unicode.IsSpace(r)
-	// 	if wasSpace && !isSpace {
-	// 		n++
-	// 	}
-	// 	wasSpace = isSpace
-	// }
-	// return n
+
 	return strings.Fields(s)
 }
 
@@ -152,6 +187,7 @@ type KeywordCount struct {
 
 //Stats that were gathered from all the input files combined
 type Stats struct {
+	approx                                   bool
 	DupLines                                 int
 	MedRunes, StdRunes, MedTokens, StdTokens float64
 	Keywords                                 []KeywordCount
@@ -169,12 +205,21 @@ func getMedian(xs []float64) float64 {
 }
 
 func calcStats(raw rawStats) Stats {
-	var stats Stats
+	stats := Stats{approx: raw.approx}
 	if raw.numLines < 1 {
 		return stats
 	}
+	var uniqueLines uint64
+	if stats.approx {
+		uniqueLines = raw.approxUnique.Estimate()
+		if uniqueLines > uint64(raw.numLines) {
+			uniqueLines = uint64(raw.numLines)
+		}
+	} else {
+		uniqueLines = uint64(len(raw.uniqueLines))
+	}
 
-	stats.DupLines = raw.numLines - len(raw.uniqueLines)
+	stats.DupLines = int(uint64(raw.numLines) - uniqueLines)
 	sort.Float64s(raw.lineRuneLengths)
 	stats.MedRunes = getMedian(raw.lineRuneLengths)
 	stats.StdRunes = stat.StdDev(raw.lineRuneLengths, nil)

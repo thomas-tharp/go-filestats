@@ -9,24 +9,32 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-var parsedKeywords = map[string]bool{
-	"key":       true,
-	"words":     true,
-	"are":       true,
-	"really":    true,
-	"important": true,
-	"you":       true,
-	"don't":     true,
-	"even":      true,
-	"know":      true,
+func getKeywordmap(keywords ...map[string]int) map[string]int {
+	base := map[string]int{
+		"key":       0,
+		"words":     0,
+		"are":       0,
+		"really":    0,
+		"important": 0,
+		"you":       0,
+		"don't":     0,
+		"even":      0,
+		"know":      0,
+	}
+	if len(keywords) > 0 {
+		for k, v := range keywords[0] {
+			base[k] = v
+		}
+	}
+	return base
 }
 
 var parseKeywordTests = []struct {
 	in  string
-	out map[string]bool
+	out map[string]int
 }{
 	{"notarealfile", nil},
-	{"keywords.txt", parsedKeywords},
+	{"keywords.txt", getKeywordmap()},
 }
 
 func TestParseKeywords(t *testing.T) {
@@ -75,19 +83,20 @@ func TestGetTokens(t *testing.T) {
 
 var findKeywordTests = []struct {
 	in  string
-	out map[string]bool
+	out map[string]int
 }{
-	{"This is a line", map[string]bool{}},
-	{"", map[string]bool{}},
-	{"This is a line with key words", map[string]bool{"key": true, "words": true}},
-	{"This is an important line", map[string]bool{"important": true}},
+	{"This is a line", getKeywordmap()},
+	{"", getKeywordmap()},
+	{"This is a line with key words", getKeywordmap(map[string]int{"key": 1, "words": 1})},
+	{"This is an important line", getKeywordmap(map[string]int{"important": 1})},
 }
 
 func TestFindKeywords(t *testing.T) {
 	for _, test := range findKeywordTests {
 		t.Run(test.in, func(t *testing.T) {
-			if got := findKeywords(getTokens(test.in), parsedKeywords); !reflect.DeepEqual(got, test.out) {
-				t.Errorf("got %v, want %v", got, test.out)
+			keymap := getKeywordmap()
+			if findKeywords(getTokens(test.in), keymap); !reflect.DeepEqual(keymap, test.out) {
+				t.Errorf("got %v, want %v", keymap, test.out)
 			}
 		})
 	}
@@ -158,11 +167,11 @@ var testInputRawStats = rawStats{
 	},
 	lineRuneLengths:  []float64{14, 0, 29, 14, 25},
 	lineTokenLengths: []float64{4, 0, 7, 4, 5},
-	foundKeywords: map[string]int{
+	foundKeywords: getKeywordmap(map[string]int{
 		"key":       1,
 		"words":     1,
 		"important": 1,
-	},
+	}),
 }
 
 func insertMany(xs []string) *hyperloglog.Sketch {
@@ -181,11 +190,11 @@ var approxRawStats = rawStats{
 	approxUnique:     testInputSketch,
 	lineRuneLengths:  []float64{14, 0, 29, 14, 25},
 	lineTokenLengths: []float64{4, 0, 7, 4, 5},
-	foundKeywords: map[string]int{
+	foundKeywords: getKeywordmap(map[string]int{
 		"key":       1,
 		"words":     1,
 		"important": 1,
-	},
+	}),
 }
 
 var rawStatsEqTests = []struct {
@@ -213,7 +222,7 @@ func TestRawStatsEqual(t *testing.T) {
 
 type inputFile struct {
 	file     string
-	keywords map[string]bool
+	keywords map[string]int
 	approx   bool
 }
 
@@ -222,15 +231,16 @@ var inputTests = []struct {
 	in   inputFile
 	out  rawStats
 }{
-	{"bad file", inputFile{"notarealfile", nil, false}, rawStats{}},
-	{"exact", inputFile{"test_input.txt", parsedKeywords, false}, testInputRawStats},
-	{"approx", inputFile{"test_input.txt", parsedKeywords, true}, approxRawStats},
+	{"bad file", inputFile{"notarealfile", nil, false}, rawStats{foundKeywords: getKeywordmap()}},
+	{"exact", inputFile{"test_input.txt", getKeywordmap(), false}, testInputRawStats},
+	{"approx", inputFile{"test_input.txt", getKeywordmap(), true}, approxRawStats},
 }
 
 func TestProcessInput(t *testing.T) {
 	for _, test := range inputTests {
 		t.Run(test.name, func(t *testing.T) {
-			got := processInput(test.in.file, parsedKeywords, rawStats{approx: test.in.approx})
+			keymap := getKeywordmap()
+			got := processInput(test.in.file, rawStats{approx: test.in.approx, foundKeywords: keymap})
 			if !cmp.Equal(got, test.out, cmp.AllowUnexported(rawStats{})) {
 				t.Errorf("got %v, want %v", got, test.out)
 			}
@@ -241,16 +251,16 @@ func TestProcessInput(t *testing.T) {
 func BenchmarkProcessInputExact(b *testing.B) {
 	b.ReportAllocs()
 	for n := 0; n < b.N; n++ {
-		processInput("disaster_tweets.txt", parsedKeywords, rawStats{})
-		processInput("hc_emails.txt", parsedKeywords, rawStats{})
+		processInput("disaster_tweets.txt", rawStats{foundKeywords: getKeywordmap()})
+		processInput("hc_emails.txt", rawStats{foundKeywords: getKeywordmap()})
 	}
 }
 
 func BenchmarkProcessInputApprox(b *testing.B) {
 	b.ReportAllocs()
 	for n := 0; n < b.N; n++ {
-		processInput("disaster_tweets.txt", parsedKeywords, rawStats{approx: true})
-		processInput("hc_emails.txt", parsedKeywords, rawStats{approx: true})
+		processInput("disaster_tweets.txt", rawStats{approx: true, foundKeywords: getKeywordmap()})
+		processInput("hc_emails.txt", rawStats{approx: true, foundKeywords: getKeywordmap()})
 	}
 }
 

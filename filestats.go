@@ -43,15 +43,15 @@ read (first) input file
 
 //ProcessInputFiles calculates statistics for the given files
 func ProcessInputFiles(filePaths []string, keywordPath string, approx bool) Stats {
-	Keywords := parseKeywords(keywordPath)
-	out := rawStats{approx: approx}
+	keywords := parseKeywords(keywordPath)
+	out := rawStats{approx: approx, foundKeywords: keywords}
 	for _, path := range filePaths {
-		out = processInput(path, Keywords, out)
+		out = processInput(path, out)
 	}
 	return calcStats(out)
 }
 
-func parseKeywords(filepath string) map[string]bool {
+func parseKeywords(filepath string) map[string]int {
 	if filepath == "" {
 		log.Print("filestats: no keyword file specified")
 		return nil
@@ -64,10 +64,10 @@ func parseKeywords(filepath string) map[string]bool {
 
 	lines := bytes.SplitAfter(dat, []byte("\n"))
 
-	keymap := make(map[string]bool)
+	keymap := make(map[string]int)
 
 	for _, line := range lines {
-		keymap[strings.TrimSpace(string(line))] = true
+		keymap[strings.TrimSpace(string(line))] = 0
 	}
 
 	return keymap
@@ -82,7 +82,7 @@ type rawStats struct {
 	foundKeywords                     map[string]int
 }
 
-func processInput(filepath string, Keywords map[string]bool, out rawStats) rawStats {
+func processInput(filepath string, out rawStats) rawStats {
 	f, err := os.Open(filepath)
 	if err != nil {
 		log.Printf("filestats: input file Open error: %v", err)
@@ -93,10 +93,8 @@ func processInput(filepath string, Keywords map[string]bool, out rawStats) rawSt
 	if out.numLines == 0 {
 		if out.approx {
 			out.approxUnique = hyperloglog.New()
-			out.foundKeywords = make(map[string]int)
 		} else {
 			out.uniqueLines = make(map[string]bool)
-			out.foundKeywords = make(map[string]int)
 		}
 	}
 
@@ -126,10 +124,11 @@ func processInput(filepath string, Keywords map[string]bool, out rawStats) rawSt
 		out.lineRuneLengths = append(out.lineRuneLengths, float64(len(line)))
 		out.lineTokenLengths = append(out.lineTokenLengths, float64(len(tokens)))
 
-		for foundKeyword := range findKeywords(tokens, Keywords) {
-			x, _ := out.foundKeywords[foundKeyword]
-			out.foundKeywords[foundKeyword] = x + 1
-		}
+		findKeywords(tokens, out.foundKeywords)
+		// for foundKeyword := range findKeywords(tokens, Keywords) {
+		// 	x, _ := out.foundKeywords[foundKeyword]
+		// 	out.foundKeywords[foundKeyword] = x + 1
+		// }
 
 		// if m.HeapInuse-baseMem > maxMem {
 		// 	maxMem = m.HeapInuse - baseMem
@@ -167,14 +166,16 @@ func getTokens(s string) []string {
 	return strings.Fields(s)
 }
 
-func findKeywords(tokens []string, Keywords map[string]bool) map[string]bool {
-	found := make(map[string]bool)
+func findKeywords(tokens []string, keywords map[string]int) {
+	used := make(map[string]bool)
 	for _, t := range tokens {
-		if _, ok := Keywords[t]; ok {
-			found[t] = true
+		if cnt, isKey := keywords[t]; isKey {
+			if _, isUsed := used[t]; !isUsed {
+				used[t] = true
+				keywords[t] = cnt + 1
+			}
 		}
 	}
-	return found
 }
 
 //KeywordCount represents a keyword, and the number of lines on which that keyword appeared
@@ -225,7 +226,9 @@ func calcStats(raw rawStats) Stats {
 	stats.MedTokens = getMedian(raw.lineTokenLengths)
 	stats.StdTokens = stat.StdDev(raw.lineTokenLengths, nil)
 	for k, v := range raw.foundKeywords {
-		stats.Keywords = append(stats.Keywords, KeywordCount{k, v})
+		if v > 0 {
+			stats.Keywords = append(stats.Keywords, KeywordCount{k, v})
+		}
 	}
 	sort.Slice(stats.Keywords, func(i, j int) bool {
 		return stats.Keywords[i].Keyword < stats.Keywords[j].Keyword

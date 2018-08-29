@@ -7,6 +7,7 @@ import (
 
 	"github.com/axiomhq/hyperloglog"
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
 func getKeywordmap(keywords ...map[string]int) map[string]int {
@@ -74,7 +75,7 @@ func TestCountTokens(t *testing.T) {
 func TestGetTokens(t *testing.T) {
 	for _, test := range tokenTests {
 		t.Run(test.in, func(t *testing.T) {
-			if got := getTokens(test.in); !cmp.Equal(got, test.out) {
+			if got := getTokens(test.in, nil); !cmp.Equal(got, test.out, cmpopts.EquateEmpty()) {
 				t.Errorf("got %v, want %v", got, test.out)
 			}
 		})
@@ -95,7 +96,7 @@ func TestFindKeywords(t *testing.T) {
 	for _, test := range findKeywordTests {
 		t.Run(test.in, func(t *testing.T) {
 			keymap := getKeywordmap()
-			if findKeywords(getTokens(test.in), keymap); !reflect.DeepEqual(keymap, test.out) {
+			if findKeywords(getTokens(test.in, nil), keymap); !reflect.DeepEqual(keymap, test.out) {
 				t.Errorf("got %v, want %v", keymap, test.out)
 			}
 		})

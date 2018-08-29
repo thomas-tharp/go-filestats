@@ -103,6 +103,7 @@ func processInput(filepath string, out rawStats) rawStats {
 	// var m runtime.MemStats
 	// runtime.ReadMemStats(&m)
 	// baseMem, maxMem := m.HeapInuse, uint64(0)
+	tokens := make([]string, 0, 32)
 
 	for i := 0; true; i++ {
 		line, err := reader.ReadString('\n')
@@ -119,7 +120,7 @@ func processInput(filepath string, out rawStats) rawStats {
 			out.uniqueLines[line] = true
 		}
 
-		tokens := getTokens(line)
+		tokens = getTokens(line, tokens)
 
 		out.lineRuneLengths = append(out.lineRuneLengths, float64(len(line)))
 		out.lineTokenLengths = append(out.lineTokenLengths, float64(len(tokens)))
@@ -161,9 +162,9 @@ func countTokens(s string) int {
 	return n
 }
 
-func getTokens(s string) []string {
+func getTokens(s string, tokens []string) []string {
 
-	return strings.Fields(s)
+	return fields(s, tokens)
 }
 
 func findKeywords(tokens []string, keywords map[string]int) {

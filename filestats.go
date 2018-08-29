@@ -8,6 +8,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"unicode"
@@ -41,38 +42,6 @@ read (first) input file
 		check for any Keywords
 */
 
-//ProcessInputFiles calculates statistics for the given files
-func ProcessInputFiles(filePaths []string, keywordPath string, approx bool) Stats {
-	keywords := parseKeywords(keywordPath)
-	out := rawStats{approx: approx, foundKeywords: keywords}
-	for _, path := range filePaths {
-		out = processInput(path, out)
-	}
-	return calcStats(out)
-}
-
-func parseKeywords(filepath string) map[string]int {
-	if filepath == "" {
-		log.Print("filestats: no keyword file specified")
-		return nil
-	}
-	dat, err := ioutil.ReadFile(filepath)
-	if err != nil {
-		log.Printf("filestats: keyword ReadFile error: %v", err)
-		return nil
-	}
-
-	lines := bytes.SplitAfter(dat, []byte("\n"))
-
-	keymap := make(map[string]int)
-
-	for _, line := range lines {
-		keymap[strings.TrimSpace(string(line))] = 0
-	}
-
-	return keymap
-}
-
 type rawStats struct {
 	approx                            bool
 	numLines                          int
@@ -82,28 +51,93 @@ type rawStats struct {
 	foundKeywords                     map[string]int
 }
 
-func processInput(filepath string, out rawStats) rawStats {
+//ProcessInputFiles calculates statistics for the given files
+func ProcessInputFiles(filePaths []string, keywordPath string, approx bool, parallelism int) Stats {
+	runtime.GOMAXPROCS(parallelism)
+
+	keywords := parseKeywords(keywordPath)
+
+	raw := rawStats{approx: approx}
+	for _, path := range filePaths {
+		raw = processInput(path, raw, keywords, parallelism)
+	}
+	return calcStats(raw)
+}
+
+func processInput(filePath string, raw rawStats, keywords func() map[string]int, parallelism int) rawStats {
+	if raw.numLines == 0 {
+		raw.foundKeywords = keywords()
+	}
+	parallelResults := make([]chan rawStats, parallelism)
+	lines := spawnProcessors(func() rawStats { return rawStats{approx: raw.approx, foundKeywords: keywords()} }, parallelResults)
+	readLines(filePath, lines)
+	return aggregateResults(raw, parallelResults)
+}
+
+func spawnProcessors(in func() rawStats, out []chan rawStats) chan string {
+	lines := make(chan string, 100)
+	for i := range out {
+		out[i] = make(chan rawStats)
+		go processLines(lines, in(), out[i])
+	}
+	return lines
+}
+
+//parseKeywords parses the given keyword file, and returns
+//a function that will construct a new instance of the
+//map each time it is called. The returned function
+//will return nil if there is an error parsing the file
+func parseKeywords(filepath string) func() map[string]int {
+	errorFn := func() map[string]int { return nil }
+	if filepath == "" {
+		log.Print("filestats: no keyword file specified")
+		return errorFn
+	}
+	dat, err := ioutil.ReadFile(filepath)
+	if err != nil {
+		log.Printf("filestats: keyword ReadFile error: %v", err)
+		return errorFn
+	}
+
+	lines := bytes.SplitAfter(dat, []byte("\n"))
+
+	keywords := make([]string, len(lines))
+
+	for i, line := range lines {
+		keywords[i] = strings.TrimSpace(string(line))
+	}
+
+	return func() map[string]int {
+		keymap := make(map[string]int)
+		for _, k := range keywords {
+			keymap[k] = 0
+		}
+		return keymap
+	}
+}
+
+func readLines(filepath string, lines chan<- string) {
+	defer close(lines)
 	f, err := os.Open(filepath)
 	if err != nil {
 		log.Printf("filestats: input file Open error: %v", err)
-		return out
+		return
 	}
 	defer f.Close()
 
-	if out.numLines == 0 {
-		if out.approx {
-			out.approxUnique = hyperloglog.New()
-		} else {
-			out.uniqueLines = make(map[string]bool)
-		}
-	}
+	// if out.numLines == 0 {
+	// 	if out.approx {
+	// 		out.approxUnique = hyperloglog.New()
+	// 	} else {
+	// 		out.uniqueLines = make(map[string]bool)
+	// 	}
+	// }
 
 	reader := bufio.NewReader(f)
 
 	// var m runtime.MemStats
 	// runtime.ReadMemStats(&m)
 	// baseMem, maxMem := m.HeapInuse, uint64(0)
-	tokens := make([]string, 0, 32)
 
 	for i := 0; true; i++ {
 		line, err := reader.ReadString('\n')
@@ -112,24 +146,7 @@ func processInput(filepath string, out rawStats) rawStats {
 			line = line[:len(line)-1]
 		}
 
-		out.numLines++
-
-		if out.approx {
-			out.approxUnique.Insert([]byte(line))
-		} else {
-			out.uniqueLines[line] = true
-		}
-
-		tokens = getTokens(line, tokens)
-
-		out.lineRuneLengths = append(out.lineRuneLengths, float64(len(line)))
-		out.lineTokenLengths = append(out.lineTokenLengths, float64(len(tokens)))
-
-		findKeywords(tokens, out.foundKeywords)
-		// for foundKeyword := range findKeywords(tokens, Keywords) {
-		// 	x, _ := out.foundKeywords[foundKeyword]
-		// 	out.foundKeywords[foundKeyword] = x + 1
-		// }
+		lines <- line
 
 		// if m.HeapInuse-baseMem > maxMem {
 		// 	maxMem = m.HeapInuse - baseMem
@@ -146,7 +163,64 @@ func processInput(filepath string, out rawStats) rawStats {
 		}
 	}
 	// log.Printf("filestats: %v, %v (base, max) used", humanize.Bytes(baseMem), humanize.Bytes(baseMem+maxMem))
-	return out
+}
+
+func processLines(in <-chan string, out rawStats, done chan<- rawStats) {
+	if out.approx {
+		out.approxUnique = hyperloglog.New()
+	} else {
+		out.uniqueLines = make(map[string]bool)
+	}
+
+	tokens := make([]string, 0, 32)
+
+	for line := range in {
+		out.numLines++
+
+		if out.approx {
+			out.approxUnique.Insert([]byte(line))
+		} else {
+			out.uniqueLines[line] = true
+		}
+
+		tokens = getTokens(line, tokens)
+
+		out.lineRuneLengths = append(out.lineRuneLengths, float64(len(line)))
+		out.lineTokenLengths = append(out.lineTokenLengths, float64(len(tokens)))
+
+		findKeywords(tokens, out.foundKeywords)
+	}
+	done <- out
+}
+
+func aggregateResults(base rawStats, results []chan rawStats) rawStats {
+	if base.numLines == 0 {
+		if base.approx {
+			base.approxUnique = hyperloglog.New()
+		} else {
+			base.uniqueLines = make(map[string]bool)
+		}
+	}
+	for _, resultChan := range results {
+		result := <-resultChan
+		base.numLines += result.numLines
+		if base.approx {
+			base.approxUnique.Merge(result.approxUnique)
+		} else {
+			for l := range result.uniqueLines {
+				base.uniqueLines[l] = true
+			}
+		}
+		base.lineRuneLengths = append(base.lineRuneLengths, result.lineRuneLengths...)
+		base.lineTokenLengths = append(base.lineTokenLengths, result.lineTokenLengths...)
+		for k, v := range result.foundKeywords {
+			if v > 0 {
+				v0 := base.foundKeywords[k]
+				base.foundKeywords[k] = v0 + v
+			}
+		}
+	}
+	return base
 }
 
 func countTokens(s string) int {

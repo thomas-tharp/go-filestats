@@ -30,6 +30,8 @@ func getKeywordmap(keywords ...map[string]int) map[string]int {
 	return base
 }
 
+func getEmptyKeymap() map[string]int { return getKeywordmap() }
+
 var parseKeywordTests = []struct {
 	in  string
 	out map[string]int
@@ -41,7 +43,7 @@ var parseKeywordTests = []struct {
 func TestParseKeywords(t *testing.T) {
 	for _, test := range parseKeywordTests {
 		t.Run(test.in, func(t *testing.T) {
-			got := parseKeywords(test.in)
+			got := parseKeywords(test.in)()
 			if !reflect.DeepEqual(got, test.out) {
 				t.Errorf("got %v, want %v", got, test.out)
 			}
@@ -114,6 +116,8 @@ func approxEqual(a, b float64) bool {
 	return pct < 0.01
 }
 
+var sortFloats = cmpopts.SortSlices(func(a, b float64) bool { return a < b })
+
 func (a rawStats) Equal(b rawStats) bool {
 	if a.approx != b.approx {
 		return false
@@ -126,12 +130,12 @@ func (a rawStats) Equal(b rawStats) bool {
 		} else if a.approxUnique != nil || b.approxUnique != nil {
 			return false
 		}
-	} else if !cmp.Equal(a.uniqueLines, b.uniqueLines) {
+	} else if !cmp.Equal(a.uniqueLines, b.uniqueLines, cmpopts.EquateEmpty()) {
 		return false
 	}
 	if a.numLines != b.numLines ||
-		!cmp.Equal(a.lineRuneLengths, b.lineRuneLengths, floatCmp) ||
-		!cmp.Equal(a.lineTokenLengths, b.lineTokenLengths, floatCmp) ||
+		!cmp.Equal(a.lineRuneLengths, b.lineRuneLengths, floatCmp, sortFloats) ||
+		!cmp.Equal(a.lineTokenLengths, b.lineTokenLengths, floatCmp, sortFloats) ||
 		!cmp.Equal(a.foundKeywords, b.foundKeywords) {
 		return false
 	}
@@ -161,8 +165,8 @@ var emptyApproxRawStats = rawStats{
 var testInputRawStats = rawStats{
 	numLines: 5,
 	uniqueLines: map[string]bool{
-		"This is a line": true,
-		"":               true,
+		"This is a line":                true,
+		"":                              true,
 		"This is a line with key words": true,
 		"This is an important line":     true,
 	},
@@ -240,8 +244,7 @@ var inputTests = []struct {
 func TestProcessInput(t *testing.T) {
 	for _, test := range inputTests {
 		t.Run(test.name, func(t *testing.T) {
-			keymap := getKeywordmap()
-			got := processInput(test.in.file, rawStats{approx: test.in.approx, foundKeywords: keymap})
+			got := processInput(test.in.file, rawStats{approx: test.in.approx}, getEmptyKeymap, 4)
 			if !cmp.Equal(got, test.out, cmp.AllowUnexported(rawStats{})) {
 				t.Errorf("got %v, want %v", got, test.out)
 			}
@@ -252,16 +255,16 @@ func TestProcessInput(t *testing.T) {
 func BenchmarkProcessInputExact(b *testing.B) {
 	b.ReportAllocs()
 	for n := 0; n < b.N; n++ {
-		processInput("disaster_tweets.txt", rawStats{foundKeywords: getKeywordmap()})
-		processInput("hc_emails.txt", rawStats{foundKeywords: getKeywordmap()})
+		processInput("disaster_tweets.txt", rawStats{}, getEmptyKeymap, 4)
+		processInput("hc_emails.txt", rawStats{}, getEmptyKeymap, 4)
 	}
 }
 
 func BenchmarkProcessInputApprox(b *testing.B) {
 	b.ReportAllocs()
 	for n := 0; n < b.N; n++ {
-		processInput("disaster_tweets.txt", rawStats{approx: true, foundKeywords: getKeywordmap()})
-		processInput("hc_emails.txt", rawStats{approx: true, foundKeywords: getKeywordmap()})
+		processInput("disaster_tweets.txt", rawStats{approx: true}, getEmptyKeymap, 4)
+		processInput("hc_emails.txt", rawStats{approx: true}, getEmptyKeymap, 4)
 	}
 }
 
@@ -399,7 +402,7 @@ var processFilesTests = []struct {
 func TestProcessInputFiles(t *testing.T) {
 	for _, test := range processFilesTests {
 		t.Run(test.name, func(t *testing.T) {
-			got := ProcessInputFiles(test.in.files, test.in.keywordFile, test.in.approx)
+			got := ProcessInputFiles(test.in.files, test.in.keywordFile, test.in.approx, 4)
 			if !cmp.Equal(got, test.out, floatCmp) {
 				t.Errorf("got %v, want %v", got, test.out)
 			}

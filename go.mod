@@ -1,4 +1,4 @@
-module github.com/odin243/filestats
+module github.com/odin243/go-filestats
 
 require (
 	github.com/axiomhq/hyperloglog v0.0.0-20180317131949-fe9507de0228

@@ -9,7 +9,7 @@ import (
 
 	"encoding/csv"
 
-	"github.com/odin243/filestats"
+	"github.com/odin243/go-filestats"
 )
 
 func main() {

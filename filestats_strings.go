@@ -64,7 +64,7 @@ func fields(s string, fields []string) []string {
 }
 
 // fieldsFunc splits the string s around each instance of one or more consecutive runes
-// which satisfy the predicat f.  The passed in slice is used for storage if it
+// which satisfy the predicate f.  The passed in slice is used for storage if it
 // has enough capacity, otherwise a new slice is allocated.
 func fieldsFunc(s string, f func(rune) bool, fields []string) []string {
 	// A span is used to record a slice of s of the form s[start:end].

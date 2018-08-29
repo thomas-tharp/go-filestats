@@ -1,3 +1,11 @@
+/*
+Package filestats calculates basic statistics from multiline unicode text files. Statistics collected are:
+
+median and standard deviation of line lengths (in unicode characters),
+median and standard deviation of number of words per line (seperated by any unicode whitespace),
+total number of duplicate lines found (two identical lines will count as 1 duplicate, three identical lines counts as 2 duplicates, etc), and
+total number of lines found containing each given keyword (keyword processing is optional and requires an additional input file specifying the keywords).
+*/
 package filestats
 
 import (
@@ -16,31 +24,6 @@ import (
 	"github.com/axiomhq/hyperloglog"
 	"github.com/gonum/stat"
 )
-
-/*
-things to track:
-total number duplicated lines
- - we either need to keep all lines in memory, or use an approximator (hyperloglog?)
- per line:
-	-median length
-		-need to either keep all line lengths seen, with either a post-calc, or use a more complicated online alg.
-	-std of length
-	-median number of tokens
-	-std of number of tokens
-per keyword:
-	-total number of lines containing keyword (assuming Keywords do not contain whitespace (i.e. Keywords are tokens))
-
-
-process:
-read entire keyword file into a keyword map
-read (first) input file
-	read line
-		check for duplicated line (however we decide to do that)
-		save line length
-		tokenize line
-		save number of tokens
-		check for any Keywords
-*/
 
 type rawStats struct {
 	approx                            bool
@@ -142,7 +125,7 @@ func readLines(filepath string, lines chan<- string) {
 	for i := 0; true; i++ {
 		line, err := reader.ReadString('\n')
 		if err == nil {
-			//A null error gaurantees that our line ends in \n, which we don't want to count in our stats
+			//A nil error guarantees that our line ends in \n, which we don't want to count in our stats
 			line = line[:len(line)-1]
 		}
 

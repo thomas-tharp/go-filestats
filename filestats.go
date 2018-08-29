@@ -8,13 +8,11 @@ import (
 	"log"
 	"math"
 	"os"
-	"runtime"
 	"sort"
 	"strings"
 	"unicode"
 
 	"github.com/axiomhq/hyperloglog"
-	"github.com/dustin/go-humanize"
 	"github.com/gonum/stat"
 )
 
@@ -104,9 +102,9 @@ func processInput(filepath string, Keywords map[string]bool, out rawStats) rawSt
 
 	reader := bufio.NewReader(f)
 
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
-	baseMem, maxMem := m.HeapInuse, uint64(0)
+	// var m runtime.MemStats
+	// runtime.ReadMemStats(&m)
+	// baseMem, maxMem := m.HeapInuse, uint64(0)
 
 	for i := 0; true; i++ {
 		line, err := reader.ReadString('\n')
@@ -133,11 +131,11 @@ func processInput(filepath string, Keywords map[string]bool, out rawStats) rawSt
 			out.foundKeywords[foundKeyword] = x + 1
 		}
 
-		if m.HeapInuse-baseMem > maxMem {
-			maxMem = m.HeapInuse - baseMem
-		}
+		// if m.HeapInuse-baseMem > maxMem {
+		// 	maxMem = m.HeapInuse - baseMem
+		// }
 
-		runtime.ReadMemStats(&m)
+		// runtime.ReadMemStats(&m)
 
 		if err == io.EOF {
 			break
@@ -147,7 +145,7 @@ func processInput(filepath string, Keywords map[string]bool, out rawStats) rawSt
 			log.Printf("error reading %v, line %v: %v", filepath, i, err)
 		}
 	}
-	log.Printf("filestats: %v, %v (base, max) used", humanize.Bytes(baseMem), humanize.Bytes(baseMem+maxMem))
+	// log.Printf("filestats: %v, %v (base, max) used", humanize.Bytes(baseMem), humanize.Bytes(baseMem+maxMem))
 	return out
 }
 

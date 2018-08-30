@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/axiomhq/hyperloglog"
@@ -41,19 +42,36 @@ func ProcessInputFiles(filePaths []string, keywordPath string, approx bool, para
 	keywords := parseKeywords(keywordPath)
 
 	raw := rawStats{approx: approx}
-	for _, path := range filePaths {
-		raw = processInput(path, raw, keywords, parallelism)
-	}
+	raw = processInput(filePaths, raw, keywords, parallelism)
 	return calcStats(raw)
 }
 
-func processInput(filePath string, raw rawStats, keywords func() map[string]int, parallelism int) rawStats {
+func processInput(filePaths []string, raw rawStats, keywords func() map[string]int, parallelism int) rawStats {
 	if raw.numLines == 0 {
 		raw.foundKeywords = keywords()
 	}
+	//Spawn N goroutines to consume lines and produce rawStats
 	parallelResults := make([]chan rawStats, parallelism)
 	lines := spawnProcessors(func() rawStats { return rawStats{approx: raw.approx, foundKeywords: keywords()} }, parallelResults)
-	readLines(filePath, lines)
+
+	var wg sync.WaitGroup
+	//Spawn N goroutines (capped to number of files) to consume filepaths and produce lines
+	fileChan := make(chan string)
+	for i := 0; i < parallelism && i < len(filePaths); i++ {
+		wg.Add(1)
+		go readLines(fileChan, lines, &wg)
+	}
+
+	//Produce the filepaths
+	//Since filepaths is not buffered, this will block until a readLines consumer is ready
+	for _, path := range filePaths {
+		fileChan <- path
+	}
+	close(fileChan)
+	wg.Wait()
+	close(lines)
+
+	//Consume the rawStats (this will block until each line processor is done)
 	return aggregateResults(raw, parallelResults)
 }
 
@@ -99,56 +117,52 @@ func parseKeywords(filepath string) func() map[string]int {
 	}
 }
 
-func readLines(filepath string, lines chan<- string) {
-	defer close(lines)
-	f, err := os.Open(filepath)
-	if err != nil {
-		log.Printf("filestats: input file Open error: %v", err)
-		return
-	}
-	defer f.Close()
-
-	// if out.numLines == 0 {
-	// 	if out.approx {
-	// 		out.approxUnique = hyperloglog.New()
-	// 	} else {
-	// 		out.uniqueLines = make(map[string]bool)
-	// 	}
-	// }
-
-	reader := bufio.NewReader(f)
-
-	// var m runtime.MemStats
-	// runtime.ReadMemStats(&m)
-	// baseMem, maxMem := m.HeapInuse, uint64(0)
-
-	for i := 0; true; i++ {
-		line, err := reader.ReadString('\n')
-		if err == nil {
-			//A nil error guarantees that our line ends in \n, which we don't want to count in our stats
-			line = line[:len(line)-1]
-		}
-
-		lines <- line
-
-		// if m.HeapInuse-baseMem > maxMem {
-		// 	maxMem = m.HeapInuse - baseMem
-		// }
-
-		// runtime.ReadMemStats(&m)
-
-		if err == io.EOF {
-			break
-		}
-
+func readLines(filepaths <-chan string, lines chan<- string, wg *sync.WaitGroup) {
+	defer wg.Done()
+	for filepath := range filepaths {
+		f, err := os.Open(filepath)
 		if err != nil {
-			log.Printf("error reading %v, line %v: %v", filepath, i, err)
+			log.Printf("filestats: input file Open error: %v", err)
+			return
 		}
+		defer f.Close()
+
+		reader := bufio.NewReader(f)
+
+		// var m runtime.MemStats
+		// runtime.ReadMemStats(&m)
+		// baseMem, maxMem := m.HeapInuse, uint64(0)
+
+		for i := 0; true; i++ {
+			line, err := reader.ReadString('\n')
+			if err == nil {
+				//A nil error guarantees that our line ends in \n, which we don't want to count in our stats
+				line = line[:len(line)-1]
+			}
+
+			lines <- line
+
+			// if m.HeapInuse-baseMem > maxMem {
+			// 	maxMem = m.HeapInuse - baseMem
+			// }
+
+			// runtime.ReadMemStats(&m)
+
+			if err == io.EOF {
+				break
+			}
+
+			if err != nil {
+				log.Printf("error reading %v, line %v: %v", filepath, i, err)
+			}
+		}
+		// log.Printf("filestats: %v, %v (base, max) used", humanize.Bytes(baseMem), humanize.Bytes(baseMem+maxMem))
 	}
-	// log.Printf("filestats: %v, %v (base, max) used", humanize.Bytes(baseMem), humanize.Bytes(baseMem+maxMem))
 }
 
 func processLines(in <-chan string, out rawStats, done chan<- rawStats) {
+	//We have to write to the done channel before exiting, otherwise aggregateResults will deadlock
+	defer func() { done <- out }()
 	if out.approx {
 		out.approxUnique = hyperloglog.New()
 	} else {
@@ -173,7 +187,6 @@ func processLines(in <-chan string, out rawStats, done chan<- rawStats) {
 
 		findKeywords(tokens, out.foundKeywords)
 	}
-	done <- out
 }
 
 func aggregateResults(base rawStats, results []chan rawStats) rawStats {
@@ -186,6 +199,7 @@ func aggregateResults(base rawStats, results []chan rawStats) rawStats {
 	}
 	for _, resultChan := range results {
 		result := <-resultChan
+		close(resultChan)
 		base.numLines += result.numLines
 		if base.approx {
 			base.approxUnique.Merge(result.approxUnique)

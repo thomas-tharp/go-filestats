@@ -244,7 +244,7 @@ var inputTests = []struct {
 func TestProcessInput(t *testing.T) {
 	for _, test := range inputTests {
 		t.Run(test.name, func(t *testing.T) {
-			got := processInput(test.in.file, rawStats{approx: test.in.approx}, getEmptyKeymap, 4)
+			got := processInput([]string{test.in.file}, rawStats{approx: test.in.approx}, getEmptyKeymap, 4)
 			if !cmp.Equal(got, test.out, cmp.AllowUnexported(rawStats{})) {
 				t.Errorf("got %v, want %v", got, test.out)
 			}
@@ -255,16 +255,14 @@ func TestProcessInput(t *testing.T) {
 func BenchmarkProcessInputExact(b *testing.B) {
 	b.ReportAllocs()
 	for n := 0; n < b.N; n++ {
-		processInput("disaster_tweets.txt", rawStats{}, getEmptyKeymap, 4)
-		processInput("hc_emails.txt", rawStats{}, getEmptyKeymap, 4)
+		processInput([]string{"disaster_tweets.txt", "hc_emails.txt", "disaster_tweets.txt", "hc_emails.txt"}, rawStats{}, getEmptyKeymap, 4)
 	}
 }
 
 func BenchmarkProcessInputApprox(b *testing.B) {
 	b.ReportAllocs()
 	for n := 0; n < b.N; n++ {
-		processInput("disaster_tweets.txt", rawStats{approx: true}, getEmptyKeymap, 4)
-		processInput("hc_emails.txt", rawStats{approx: true}, getEmptyKeymap, 4)
+		processInput([]string{"disaster_tweets.txt", "hc_emails.txt", "disaster_tweets.txt", "hc_emails.txt"}, rawStats{approx: true}, getEmptyKeymap, 4)
 	}
 }
 

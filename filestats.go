@@ -75,8 +75,8 @@ func processInput(filePaths []string, raw rawStats, keywords func() map[string]i
 	return aggregateResults(raw, parallelResults)
 }
 
-func spawnProcessors(in func() rawStats, out []chan rawStats) chan string {
-	lines := make(chan string, 100)
+func spawnProcessors(in func() rawStats, out []chan rawStats) chan []byte {
+	lines := make(chan []byte, 100)
 	for i := range out {
 		out[i] = make(chan rawStats)
 		go processLines(lines, in(), out[i])
@@ -117,7 +117,7 @@ func parseKeywords(filepath string) func() map[string]int {
 	}
 }
 
-func readLines(filepaths <-chan string, lines chan<- string, wg *sync.WaitGroup) {
+func readLines(filepaths <-chan string, lines chan<- []byte, wg *sync.WaitGroup) {
 	defer wg.Done()
 	for filepath := range filepaths {
 		f, err := os.Open(filepath)
@@ -134,7 +134,7 @@ func readLines(filepaths <-chan string, lines chan<- string, wg *sync.WaitGroup)
 		// baseMem, maxMem := m.HeapInuse, uint64(0)
 
 		for i := 0; true; i++ {
-			line, err := reader.ReadString('\n')
+			line, err := reader.ReadBytes('\n')
 			if err == nil {
 				//A nil error guarantees that our line ends in \n, which we don't want to count in our stats
 				line = line[:len(line)-1]
@@ -160,7 +160,7 @@ func readLines(filepaths <-chan string, lines chan<- string, wg *sync.WaitGroup)
 	}
 }
 
-func processLines(in <-chan string, out rawStats, done chan<- rawStats) {
+func processLines(in <-chan []byte, out rawStats, done chan<- rawStats) {
 	//We have to write to the done channel before exiting, otherwise aggregateResults will deadlock
 	defer func() { done <- out }()
 	if out.approx {
@@ -169,20 +169,20 @@ func processLines(in <-chan string, out rawStats, done chan<- rawStats) {
 		out.uniqueLines = make(map[string]bool)
 	}
 
-	tokens := make([]string, 0, 32)
+	tokens := make([][]byte, 0, 32)
 
 	for line := range in {
 		out.numLines++
 
 		if out.approx {
-			out.approxUnique.Insert([]byte(line))
+			out.approxUnique.Insert(line)
 		} else {
-			out.uniqueLines[line] = true
+			out.uniqueLines[byteSlice2String(line)] = true
 		}
 
 		tokens = getTokens(line, tokens)
 
-		out.lineRuneLengths = append(out.lineRuneLengths, float64(utf8.RuneCountInString(line)))
+		out.lineRuneLengths = append(out.lineRuneLengths, float64(utf8.RuneCount(line)))
 		out.lineTokenLengths = append(out.lineTokenLengths, float64(len(tokens)))
 
 		findKeywords(tokens, out.foundKeywords)
@@ -220,18 +220,18 @@ func aggregateResults(base rawStats, results []chan rawStats) rawStats {
 	return base
 }
 
-func getTokens(s string, tokens []string) []string {
-
+func getTokens(s []byte, tokens [][]byte) [][]byte {
 	return fields(s, tokens)
 }
 
-func findKeywords(tokens []string, keywords map[string]int) {
+func findKeywords(tokens [][]byte, keywords map[string]int) {
 	used := make(map[string]bool)
 	for _, t := range tokens {
-		if cnt, isKey := keywords[t]; isKey {
-			if _, isUsed := used[t]; !isUsed {
-				used[t] = true
-				keywords[t] = cnt + 1
+		if cnt, isKey := keywords[string(t)]; isKey {
+			if _, isUsed := used[string(t)]; !isUsed {
+				s := byteSlice2String(t)
+				used[s] = true
+				keywords[s] = cnt + 1
 			}
 		}
 	}

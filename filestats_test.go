@@ -53,21 +53,21 @@ func TestParseKeywords(t *testing.T) {
 
 var tokenTests = []struct {
 	in  string
-	out []string
+	out [][]byte
 }{
-	{"", []string{}},
-	{" ", []string{}},
-	{"\t", []string{}},
-	{"hello", []string{"hello"}},
-	{"hello there", []string{"hello", "there"}},
-	{" hello there ", []string{"hello", "there"}},
-	{"this is a really long sentence.and this is another one", []string{"this", "is", "a", "really", "long", "sentence.and", "this", "is", "another", "one"}},
+	{"", [][]byte{}},
+	{" ", [][]byte{}},
+	{"\t", [][]byte{}},
+	{"hello", [][]byte{[]byte("hello")}},
+	{"hello there", [][]byte{[]byte("hello"), []byte("there")}},
+	{" hello there ", [][]byte{[]byte("hello"), []byte("there")}},
+	{"this is a really long sentence.and this is another one", [][]byte{[]byte("this"), []byte("is"), []byte("a"), []byte("really"), []byte("long"), []byte("sentence.and"), []byte("this"), []byte("is"), []byte("another"), []byte("one")}},
 }
 
 func TestGetTokens(t *testing.T) {
 	for _, test := range tokenTests {
 		t.Run(test.in, func(t *testing.T) {
-			if got := getTokens(test.in, nil); !cmp.Equal(got, test.out, cmpopts.EquateEmpty()) {
+			if got := getTokens([]byte(test.in), nil); !cmp.Equal(got, test.out, cmpopts.EquateEmpty()) {
 				t.Errorf("got %v, want %v", got, test.out)
 			}
 		})
@@ -88,7 +88,7 @@ func TestFindKeywords(t *testing.T) {
 	for _, test := range findKeywordTests {
 		t.Run(test.in, func(t *testing.T) {
 			keymap := getKeywordmap()
-			if findKeywords(getTokens(test.in, nil), keymap); !reflect.DeepEqual(keymap, test.out) {
+			if findKeywords(getTokens([]byte(test.in), nil), keymap); !reflect.DeepEqual(keymap, test.out) {
 				t.Errorf("got %v, want %v", keymap, test.out)
 			}
 		})

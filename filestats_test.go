@@ -64,16 +64,6 @@ var tokenTests = []struct {
 	{"this is a really long sentence.and this is another one", []string{"this", "is", "a", "really", "long", "sentence.and", "this", "is", "another", "one"}},
 }
 
-func TestCountTokens(t *testing.T) {
-	for _, test := range tokenTests {
-		t.Run(test.in, func(t *testing.T) {
-			if got := countTokens(test.in); got != len(test.out) {
-				t.Errorf("got %v, want %v", got, len(test.out))
-			}
-		})
-	}
-}
-
 func TestGetTokens(t *testing.T) {
 	for _, test := range tokenTests {
 		t.Run(test.in, func(t *testing.T) {

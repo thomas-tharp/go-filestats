@@ -20,7 +20,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/axiomhq/hyperloglog"
@@ -219,19 +218,6 @@ func aggregateResults(base rawStats, results []chan rawStats) rawStats {
 		}
 	}
 	return base
-}
-
-func countTokens(s string) int {
-	n := 0
-	wasSpace := true
-	for _, r := range s {
-		isSpace := unicode.IsSpace(r)
-		if wasSpace && !isSpace {
-			n++
-		}
-		wasSpace = isSpace
-	}
-	return n
 }
 
 func getTokens(s string, tokens []string) []string {

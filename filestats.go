@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/axiomhq/hyperloglog"
 	"github.com/gonum/stat"
@@ -182,7 +183,7 @@ func processLines(in <-chan string, out rawStats, done chan<- rawStats) {
 
 		tokens = getTokens(line, tokens)
 
-		out.lineRuneLengths = append(out.lineRuneLengths, float64(len(line)))
+		out.lineRuneLengths = append(out.lineRuneLengths, float64(utf8.RuneCountInString(line)))
 		out.lineTokenLengths = append(out.lineTokenLengths, float64(len(tokens)))
 
 		findKeywords(tokens, out.foundKeywords)

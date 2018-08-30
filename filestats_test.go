@@ -343,7 +343,7 @@ func (a Stats) Equal(b Stats) bool {
 var largeStats = Stats{
 	DupLines:  202006,
 	MedRunes:  46,
-	StdRunes:  71.56008742018706,
+	StdRunes:  71.53446636883893,
 	MedTokens: 7,
 	StdTokens: 7.7435130327033335,
 	Keywords: []KeywordCount{
@@ -363,7 +363,7 @@ var largeApproxStats = Stats{
 	approx:    true,
 	DupLines:  202006,
 	MedRunes:  46,
-	StdRunes:  71.56008742018706,
+	StdRunes:  71.53446636883893,
 	MedTokens: 7,
 	StdTokens: 7.7435130327033335,
 	Keywords: []KeywordCount{

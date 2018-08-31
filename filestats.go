@@ -261,7 +261,7 @@ func getMedian(xs []float64) float64 {
 	} else if n%2 == 1 {
 		return xs[n/2]
 	} else {
-		return (xs[n/2] + xs[n/2+1]) / 2
+		return (xs[n/2-1] + xs[n/2]) / 2
 	}
 }
 

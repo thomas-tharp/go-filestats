@@ -20,7 +20,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/axiomhq/hyperloglog"
 	"gonum.org/v1/gonum/stat"
@@ -170,6 +169,7 @@ func processLines(in <-chan []byte, out rawStats, done chan<- rawStats) {
 	}
 
 	tokens := make([][]byte, 0, 32)
+	var runes int
 
 	for line := range in {
 		out.numLines++
@@ -180,9 +180,9 @@ func processLines(in <-chan []byte, out rawStats, done chan<- rawStats) {
 			out.uniqueLines[byteSlice2String(line)] = true
 		}
 
-		tokens = getTokens(line, tokens)
+		tokens, runes = getTokensAndRunes(line, tokens)
 
-		out.lineRuneLengths = append(out.lineRuneLengths, float64(utf8.RuneCount(line)))
+		out.lineRuneLengths = append(out.lineRuneLengths, float64(runes))
 		out.lineTokenLengths = append(out.lineTokenLengths, float64(len(tokens)))
 
 		findKeywords(tokens, out.foundKeywords)
@@ -220,8 +220,11 @@ func aggregateResults(base rawStats, results []chan rawStats) rawStats {
 	return base
 }
 
-func getTokens(s []byte, tokens [][]byte) [][]byte {
-	return fields(s, tokens)
+// Decodes the runes in s, and splits them based on unicode whitespace
+// The storage passed in is used if it's large enough, otherwise a new
+// slice is allocated
+func getTokensAndRunes(s []byte, storage [][]byte) ([][]byte, int) {
+	return fields(s, storage)
 }
 
 func findKeywords(tokens [][]byte, keywords map[string]int) {

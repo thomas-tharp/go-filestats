@@ -67,7 +67,7 @@ var tokenTests = []struct {
 func TestGetTokens(t *testing.T) {
 	for _, test := range tokenTests {
 		t.Run(test.in, func(t *testing.T) {
-			if got := getTokens([]byte(test.in), nil); !cmp.Equal(got, test.out, cmpopts.EquateEmpty()) {
+			if got, _ := getTokensAndRunes([]byte(test.in), nil); !cmp.Equal(got, test.out, cmpopts.EquateEmpty()) {
 				t.Errorf("got %v, want %v", got, test.out)
 			}
 		})
@@ -88,7 +88,8 @@ func TestFindKeywords(t *testing.T) {
 	for _, test := range findKeywordTests {
 		t.Run(test.in, func(t *testing.T) {
 			keymap := getKeywordmap()
-			if findKeywords(getTokens([]byte(test.in), nil), keymap); !reflect.DeepEqual(keymap, test.out) {
+			tokens, _ := getTokensAndRunes([]byte(test.in), nil)
+			if findKeywords(tokens, keymap); !reflect.DeepEqual(keymap, test.out) {
 				t.Errorf("got %v, want %v", keymap, test.out)
 			}
 		})

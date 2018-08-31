@@ -23,7 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/axiomhq/hyperloglog"
-	"github.com/gonum/stat"
+	"gonum.org/v1/gonum/stat"
 )
 
 type rawStats struct {

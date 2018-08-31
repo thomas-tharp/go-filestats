@@ -33,43 +33,49 @@ Functionality tests can be run with `go test` and performance tests can be run w
 
 ## Performance Characteristics
 
-Currently, input files are processed sequentially, and the lines of each input file are handed off to N goroutines, where N is the parallelism specified with the '-p' flag. The use of goroutines makes processing smaller files slightly slower (~2%) due to additioanl overhead and allocations. However, files in the >100MB are processed much faster.
+Input files are processed concurrently, if a degree of parallelism greater than 1 is specified via the '-p' flag. N goroutines are created to read files (limited to the total number of input files), and the lines of each input file are handed off to N goroutines, where N is the degree of parallelism.
 
-File processing is done using buffered reads, so the app can process input files larger than the amount of memory available to it. Memory consumption is highly dependent on the '-a' flag  though: if not specified, then an exact count of duplicate lines will require that all unique lines found be kept in memory while the app is running. This obviously creates a memory footprint on the order of the size of the input data for inputs with few duplicate lines. An exact counting of duplicates is only feasible even with very large input if there are many duplicate lines (since only the unique lines are stored in memory.) If the '-a' flag is set, a HyperLogLog is used to estimate the number of unique lines. While this requires a (small) static amount of memory, it can result in a high error percentage for files with very few duplicates, since the accuracy of the HyperLogLog algorithm (and its variants) is expressed as a percentage of the number of unique items. A few duplicates among a large number of total items cannot be accurately estimated with HyperLogLog.
-
+File processing is done using buffered reads, so the app can process input files larger than the amount of memory available to it. Memory consumption is highly dependent on the '-a' flag  though: if not specified, then an exact count of duplicate lines will require that all unique lines found be kept in memory while the app is running. This creates a memory footprint on the order of the size of the input data for inputs with few duplicate lines. An exact counting of duplicates is only feasible with very large input if there are many duplicate lines (since only the unique lines are stored in memory.) If the '-a' flag is set, a HyperLogLog structure is used to estimate the number of unique lines. While this requires a (small) static amount of memory, it can result in a high error percentage for files with very few duplicates, since the accuracy of the HyperLogLog algorithm is expressed as a percentage of the number of unique items. A few duplicates among a large number of total items cannot be accurately estimated with HyperLogLog.
 
 The largest cpu bottlnecks at this point are the tokenization of each line (represented by `filestats.fields` in the list below), and the overall number of map reads and writes.
-For example, testing on a mobile i5-5300, running the benchmark tests with 
-```go test -run=XXX -bench=. -benchtime=10s -cpuprofile=cpu.prof```
-gives the following:
+For example, testing on a mobile i5-5300, consider the below benchmark results:
 
 ```
-$ go tool pprof filestats.test.exe cpu.prof
-File: filestats.test.exe
+$ go test -run=XXX -bench=. -benchtime=10s -cpuprofile=cpu.prof
+goos: windows
+goarch: amd64
+pkg: github.com/odin243/go-filestats
+BenchmarkProcessInputExact-4                  20         941252285 ns/op        205010732 B/op    816017 allocs/op
+BenchmarkProcessInputApprox-4                 20         506249985 ns/op        173564744 B/op    795765 allocs/op
+PASS
+ok      github.com/odin243/go-filestats 31.288s
+$ go tool pprof go-filestats.test.exe cpu.prof
+File: go-filestats.test.exe
 Type: cpu
-Duration: 33.59s, Total samples = 1.62mins (289.98%)
+Duration: 30.68s, Total samples = 1.74mins (339.51%)
 Entering interactive mode (type "help" for commands, "o" for options)
 (pprof) top
-Showing nodes accounting for 58.59s, 60.15% of 97.40s total
-Dropped 284 nodes (cum <= 0.49s)
-Showing top 10 nodes out of 99
+Showing nodes accounting for 69.55s, 66.77% of 104.17s total
+Dropped 219 nodes (cum <= 0.52s)
+Showing top 10 nodes out of 75
       flat  flat%   sum%        cum   cum%
-    13.47s 13.83% 13.83%     14.96s 15.36%  github.com/odin243/filestats.fields
-    10.51s 10.79% 24.62%     10.56s 10.84%  runtime.osyield
-     8.06s  8.28% 32.90%     12.27s 12.60%  runtime.mapaccess2_faststr
-     7.01s  7.20% 40.09%      7.01s  7.20%  runtime.aeshashbody
-     5.23s  5.37% 45.46%      5.28s  5.42%  runtime.cgocall
-     4.51s  4.63% 50.09%      4.52s  4.64%  runtime.stdcall2
-     2.66s  2.73% 52.82%      2.66s  2.73%  runtime.memmove
-     2.61s  2.68% 55.50%      8.86s  9.10%  runtime.mapassign_faststr
-     2.37s  2.43% 57.94%     10.36s 10.64%  runtime.lock
-     2.16s  2.22% 60.15%     15.20s 15.61%  github.com/odin243/filestats.findKeywords
+    17.28s 16.59% 16.59%     19.44s 18.66%  github.com/odin243/go-filestats.fields
+    10.19s  9.78% 26.37%        16s 15.36%  runtime.mapaccess2_faststr
+     8.63s  8.28% 34.65%      8.63s  8.28%  runtime.aeshashbody
+     6.96s  6.68% 41.34%      6.96s  6.68%  runtime.stdcall2
+     6.94s  6.66% 48.00%      6.96s  6.68%  runtime.osyield
+     5.68s  5.45% 53.45%      5.69s  5.46%  runtime.cgocall
+     4.34s  4.17% 57.62%      4.34s  4.17%  unicode/utf8.RuneCount
+     4.13s  3.96% 61.58%     12.02s 11.54%  runtime.mapassign_faststr
+     2.94s  2.82% 64.40%     14.94s 14.34%  runtime.lock
+     2.46s  2.36% 66.77%     19.56s 18.78%  github.com/odin243/go-filestats.findKeywords
 ```
-The map reads mainly come from doing keyword lookups on each line, while the map writes come form aggregating keyword counts, as well as from aggregating totals from each goroutine.
+The go-filestats.fields function is responsible for the tokenization. It's an optimized version of the standard library bytes.Fields function, modified to re-use its storage buffer when possible. 
+The map reads (runtime.mapaccess2_faststr) mainly come from the keyword lookups on each line, while the map writes (runtime.mapassign_faststr are divided between counting keywords and aggregating totals from each goroutine.
 
-Median and standard deviation calculations have not proven to be bottleneck so far, but for very large inputs, the current implementation could prove challening. In order to calculate exact medians, for each line two integers are being stored (number of characters and number of tokens), for a total of 8 bytes. This represents roughly 10MB of storage for every one million lines processed. This could be improved, by storing these counts in narrower fields, and using an overflow buffer if lines are encountered whose lenghts don't fit into the smaller field. However, at some point, the size of this storage may be an issue if enough lines are processed. In that case, an approximation would need to be made using some sort of binning, or another online algorithm.
+While the median and standard deviation calculations have not shown up as bottlenecks in my test, the current implementation could prove challening for input data with a very large number of lines. In order to calculate exact medians, for each line two integers are being stored (number of characters and number of tokens), for a total of 8 bytes. This represents roughly 10MB of storage for every one million lines processed (1GB for every 100m lines). This could be improved, by storing these counts in narrower fields, and using an overflow buffer if lines are encountered whose lenghts don't fit into the smaller field. However, at some point the size of this storage may be an issue if enough lines are processed. In that case, an approximation would need to be made using some sort of binning, or another online estimation algorithm for the median.
 
-Note also that this implementation assumes that the keyword file is known to be significantly smaller than the input data. If that were not the case, then initial loading of the keywords themselves into a map may be problematic. If the keyword file was too large to fit into memory, for example, it may be necessary to create an intermediate lookup table, perhaps via a perfect hash algorithm, and use that to map to the actual keyword dictionary stored on disk. Seeing as how this would add disk IO into the current hotpath of the application, it would certainly have a severe negative impact on the running time of the application.
+Note also that the implementation assumes that the keyword file is known to be significantly smaller than the input data. If that were not the case, then initial loading of the keywords themselves into a map may be problematic. If the keyword file was too large to fit into memory, for example, it may be necessary to create an intermediate lookup table, perhaps via a perfect hash algorithm, and use that to map to the actual keyword dictionary stored on disk. Seeing as how this would add disk IO into the current hotpath of the application, it would certainly have a severe negative impact on the running time of the application.
 
 ## Test Files and Data Attribution
 The tests included process two input files, described below.

@@ -1,4 +1,4 @@
-# filestats [![GoDoc](https://godoc.org/github.com/odin243/go-filestats?status.svg)](https://godoc.org/github.com/odin243/go-filestats) [![Go Report Card](https://goreportcard.com/badge/github.com/odin243/go-filestats)](https://goreportcard.com/report/github.com/odin243/go-filestats)
+# filestats [![CircleCI](https://circleci.com/gh/odin243/go-filestats.svg?style=svg)](https://circleci.com/gh/odin243/go-filestats) [![GoDoc](https://godoc.org/github.com/odin243/go-filestats?status.svg)](https://godoc.org/github.com/odin243/go-filestats) [![Go Report Card](https://goreportcard.com/badge/github.com/odin243/go-filestats)](https://goreportcard.com/report/github.com/odin243/go-filestats)
 
 A Go program for calculating basic statistics from multiline unicode text files. Statistics collected are:
 * median and standard deviation of line lengths (in unicode characters),
